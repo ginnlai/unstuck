@@ -1,0 +1,1095 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
+<title>Unstuck</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet"/>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  /* Clinically-informed palette: blues/teals reduce anxiety, greens aid focus,
+     muted tones reduce visual overstimulation common in ADHD.
+     Based on chromotherapy research (Akers et al. 2012; Cajochen et al. 2005) */
+  --bg-deep:#0b1120;--bg-base:#0f1629;--bg-surface:#151d30;--bg-card:#1b2540;
+  --bg-card-hover:#212d4a;--bg-elevated:#243050;--border:#1e2d50;--border-subtle:#182440;
+  --text-primary:#d8e0f0;--text-secondary:#8896b3;--text-muted:#586882;
+  /* Calming blue — primary interaction colour, research-backed for focus */
+  --blue:#5b8def;--blue-soft:#4a7ad8;
+  /* Teal — secondary calming colour, associated with emotional regulation */
+  --teal:#4db8a4;--teal-soft:#3da393;
+  /* Soft green — success/progress, nature association reduces cortisol */
+  --green:#5ebd8a;--green-soft:#4da876;
+  /* Muted warm tones — used sparingly for alerts, less activating than pure red */
+  --amber:#d4a054;--rose:#c97080;--orange:#d48a54;
+  /* Cool violet — used for attention exercises */
+  --violet:#8b7ec8;
+  --radius:12px;--radius-sm:8px;--radius-lg:16px;--radius-full:9999px;
+}
+html{font-size:16px;-webkit-tap-highlight-color:transparent}
+body{font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;background:var(--bg-deep);color:var(--text-primary);min-height:100vh;min-height:100dvh;-webkit-font-smoothing:antialiased;overflow-x:hidden;user-select:none;-webkit-user-select:none}
+#root{min-height:100vh;min-height:100dvh}
+::-webkit-scrollbar{width:5px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+button{font-family:inherit;cursor:pointer;border:none;outline:none;-webkit-tap-highlight-color:transparent}
+button:active{transform:scale(0.97)}
+input,textarea{font-family:inherit}
+@keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+@keyframes slideUp{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:translateY(0)}}
+@keyframes pop{0%{transform:scale(0.8);opacity:0}60%{transform:scale(1.05)}100%{transform:scale(1);opacity:1}}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.4}}
+@keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-6px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(4px)}}
+@keyframes glow{0%,100%{box-shadow:0 0 8px rgba(91,141,239,0.3)}50%{box-shadow:0 0 20px rgba(91,141,239,0.6)}}
+@keyframes breathePulse{0%{transform:scale(0.85);opacity:0.5}50%{transform:scale(1.15);opacity:1}100%{transform:scale(0.85);opacity:0.5}}
+.fade-in{animation:fadeIn 0.25s ease-out}.slide-up{animation:slideUp 0.35s ease-out}.pop{animation:pop 0.3s ease-out}
+
+/* Responsive */
+.app-container{max-width:520px;margin:0 auto;padding:0 16px 40px}
+@media(min-width:768px){.app-container{max-width:560px;padding:0 24px 48px}}
+@media(min-width:1024px){.app-container{max-width:600px}}
+.tile-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+@media(min-width:480px){.tile-grid{gap:12px}}
+@media(min-width:768px){.tile-grid{grid-template-columns:repeat(3,1fr)}}
+.game-area{position:relative;width:100%;height:320px;background:var(--bg-surface);border-radius:var(--radius);border:1px solid var(--border-subtle);overflow:hidden}
+@media(min-width:480px){.game-area{height:380px}}
+@media(min-width:768px){.game-area{height:420px}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const{useState,useEffect,useRef,useCallback,useMemo,createContext,useContext}=React;
+
+// ═══════════════════════════════════════════════════════════════
+// AUDIO — Web Audio API calming SFX
+// ═══════════════════════════════════════════════════════════════
+const AudioCtx=window.AudioContext||window.webkitAudioContext;
+let audioCtx=null;
+function getAudio(){if(!audioCtx)audioCtx=new AudioCtx();return audioCtx;}
+
+function playTone(freq,duration=0.15,type='sine',vol=0.12){
+  try{
+    const ctx=getAudio();const o=ctx.createOscillator();const g=ctx.createGain();
+    o.connect(g);g.connect(ctx.destination);o.type=type;o.frequency.value=freq;
+    g.gain.setValueAtTime(vol,ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001,ctx.currentTime+duration);
+    o.start(ctx.currentTime);o.stop(ctx.currentTime+duration);
+  }catch(e){}
+}
+function sfxCorrect(){playTone(660,0.12,'sine',0.1);setTimeout(()=>playTone(880,0.15,'sine',0.08),80);}
+function sfxWrong(){playTone(280,0.2,'triangle',0.08);}
+function sfxTap(){playTone(520,0.06,'sine',0.06);}
+function sfxComplete(){playTone(523,0.15,'sine',0.1);setTimeout(()=>playTone(659,0.15,'sine',0.1),120);setTimeout(()=>playTone(784,0.25,'sine',0.1),240);}
+function sfxTransition(){playTone(440,0.1,'sine',0.05);setTimeout(()=>playTone(554,0.12,'sine',0.04),60);}
+function sfxBreath(){playTone(220,1.5,'sine',0.04);}
+
+// ═══════════════════════════════════════════════════════════════
+// DATA LAYER
+// ═══════════════════════════════════════════════════════════════
+const SK='unstuck_v3';
+const load=()=>{try{return JSON.parse(localStorage.getItem(SK))}catch(e){return null}};
+const save=d=>{try{localStorage.setItem(SK,JSON.stringify(d))}catch(e){}};
+function defaults(){return{
+  name:'',onboarded:false,guideSeen:false,
+  xp:0,level:1,sessionsTotal:0,
+  diff:{tap:1,sort:1,tag:1,lock:1,shrink:1,snap:1,reframe:1,body:1,time:1},
+  counts:{tap:0,sort:0,tag:0,lock:0,shrink:0,snap:0,reframe:0,body:0,time:0},
+  history:[]
+}}
+
+// ═══════════════════════════════════════════════════════════════
+// CONTENT BANKS
+// ═══════════════════════════════════════════════════════════════
+const THOUGHTS=[
+  {text:"I always leave things too late",cat:"assumption"},{text:"I'm going to fail this exam",cat:"prediction"},
+  {text:"I'm an idiot",cat:"feeling"},{text:"The assignment is due tomorrow",cat:"fact"},
+  {text:"Everyone else finds this easy",cat:"assumption"},{text:"I can't focus on anything",cat:"feeling"},
+  {text:"My teacher thinks I'm lazy",cat:"prediction"},{text:"I haven't started yet",cat:"fact"},
+  {text:"I'll never be good enough",cat:"prediction"},{text:"I feel overwhelmed right now",cat:"feeling"},
+  {text:"There are 3 tasks due this week",cat:"fact"},{text:"I'm the worst student in the class",cat:"assumption"},
+  {text:"If I don't get an A, everything is ruined",cat:"prediction"},{text:"My chest feels tight",cat:"fact"},
+  {text:"I'm broken",cat:"feeling"},{text:"Nobody understands how hard this is",cat:"assumption"},
+  {text:"I got distracted again",cat:"fact"},{text:"I'm going to let everyone down",cat:"prediction"},
+  {text:"I feel sick thinking about school",cat:"feeling"},{text:"I need to finish 2 more paragraphs",cat:"fact"},
+  {text:"I should be able to do this by now",cat:"assumption"},{text:"My parents will be disappointed",cat:"prediction"},
+  {text:"I feel ashamed right now",cat:"feeling"},{text:"The test is on chapter 4 and 5",cat:"fact"},
+  {text:"Something bad will happen if I mess up",cat:"prediction"},{text:"I don't belong in this class",cat:"feeling"},
+  {text:"I missed the last 2 deadlines",cat:"fact"},{text:"I'm always the last one to finish",cat:"assumption"},
+  {text:"I'll probably forget everything I studied",cat:"prediction"},{text:"I feel panicked",cat:"feeling"},
+  {text:"I've been staring at this for 20 minutes",cat:"fact"},{text:"I'm just not smart enough for this",cat:"feeling"},
+  {text:"If I ask for help they'll think I'm dumb",cat:"prediction"},{text:"Other people don't struggle like this",cat:"assumption"},
+  {text:"My mind keeps jumping between things",cat:"fact"},{text:"I'll never get into uni",cat:"prediction"},
+  {text:"I can't do this",cat:"feeling"},{text:"There's a practice test online",cat:"fact"},
+  {text:"Everyone is watching me fail",cat:"assumption"},{text:"I wasted the whole afternoon",cat:"feeling"},
+];
+
+const REFRAMES=[
+  {harsh:"I always leave things too late — I'm useless",
+   eFor:"I have missed some deadlines before.",
+   eAgainst:"I've also completed things on time when the structure was right. My brain responds to urgency differently — that's ADHD, not laziness.",
+   balanced:"I struggle with time management because of how my brain works. I can use strategies that work with my wiring instead of against it."},
+  {harsh:"I'm going to fail this exam",
+   eFor:"I haven't studied as much as I planned.",
+   eAgainst:"I've passed exams before even when I felt unprepared. I know more than I think — recall under pressure sometimes works for my brain.",
+   balanced:"I might not do my best, but I probably won't fail. Even 30 minutes of focused review will help."},
+  {harsh:"Everyone else finds this easy — I'm the only one struggling",
+   eFor:"Some people do seem to work faster.",
+   eAgainst:"I have no idea what's happening inside other people's heads. Plenty of students struggle silently. ADHD makes the effort invisible.",
+   balanced:"I'm comparing my internal struggle to other people's external appearance. That's never accurate."},
+  {harsh:"If I can't do it perfectly, there's no point starting",
+   eFor:"I do care about quality.",
+   eAgainst:"A rough version I can improve is infinitely better than nothing. Perfectionism is a procrastination trap.",
+   balanced:"Done is better than perfect. I can always revise — but only if I start."},
+  {harsh:"I'm stupid — I can't even concentrate for 10 minutes",
+   eFor:"I do lose focus frequently.",
+   eAgainst:"Concentration difficulty is a core ADHD symptom, not an intelligence measure. When I'm interested, I can hyperfocus for hours.",
+   balanced:"My brain allocates attention differently. That's not stupidity — it's a different operating system."},
+  {harsh:"My parents and teachers think I don't try",
+   eFor:"They've expressed frustration sometimes.",
+   eAgainst:"They may not fully understand ADHD. The effort I put in is often invisible because the output doesn't match. That doesn't mean the effort isn't real.",
+   balanced:"People can't always see my effort. I can communicate what I'm experiencing instead of assuming they see me as lazy."},
+  {harsh:"I'll never get organised — I've tried everything",
+   eFor:"Some systems haven't stuck.",
+   eAgainst:"Systems fail when they're designed for neurotypical brains. I haven't tried everything — I haven't found the right fit yet.",
+   balanced:"The system that works for me might look different from what works for others. That's OK."},
+  {harsh:"I got distracted again — what's wrong with me",
+   eFor:"I did get off task.",
+   eAgainst:"Distraction is literally a symptom, not a character flaw. The skill isn't never getting distracted — it's the comeback.",
+   balanced:"I noticed I was distracted. That's awareness. Now I can choose to return."},
+];
+
+const SORT_SETS=[
+  {title:"What needs doing?",subtitle:"Sort each item into when you should deal with it. There's no wrong answer — the exercise is about forcing your overwhelmed brain to make quick decisions instead of freezing.",
+   categories:["Do now","Do later","Drop it"],items:[
+    "Should I reply to that message?","Should I finish the intro paragraph?","Should I reorganise my desk?","Should I watch that YouTube video?","Should I read chapter 3?","Should I clean my room?","Should I check social media?","Should I write dot points for the essay?","Should I worry about next week's test?","Should I find the assignment brief?"
+  ]},
+  {title:"How hard is this really?",subtitle:"Rate each task honestly. When everything feels equally impossible, your brain stalls. Sorting by difficulty breaks the illusion that everything is hard.",
+   categories:["Easy","Medium","Hard"],items:[
+    "Send a quick email","Write a full essay from scratch","Find a textbook","Read one page of notes","Solve 10 maths problems","Memorise 20 vocab words","Highlight key terms in a chapter","Draft a conclusion paragraph","Plan a full presentation","Look up one formula"
+  ]},
+  {title:"What can I actually control?",subtitle:"Anxiety makes everything feel urgent and personal. This exercise trains your brain to separate what you can influence from what you can't — and focus energy on the first group.",
+   categories:["I control this","I can't control this"],items:[
+    "How much I study tonight","What questions are on the test","Whether I start right now","My teacher's mood","How I talk to myself","When the deadline is","Whether I ask for help","Other people's opinions of me","How much effort I put in","The marking criteria"
+  ]},
+];
+
+const SNAP_SYMBOLS=['◆','●','▲','■','★','◇','○','△','□','☆'];
+const SNAP_COLOURS=['#5b8def','#4db8a4','#5ebd8a','#d4a054','#c97080','#8b7ec8','#d48a54'];
+const TIME_DURATIONS=[3000,5000,7000,10000,12000,15000,4000,6000,8000,11000];
+
+// ═══════════════════════════════════════════════════════════════
+// EXERCISE META — descriptions, clinical basis, frequency guidance
+// ═══════════════════════════════════════════════════════════════
+const EX_META={
+  tap:{name:'Inertia Tap',icon:'🧊',color:'var(--blue)',
+    what:"Green circles appear on screen. Tap them as fast as you can. When a red circle appears, don't tap it — hold back.",
+    why:"This is a go/no-go task, used in clinical neuropsychology to train inhibitory control and break cognitive freeze. When you're stuck, your brain is caught between wanting to act and not knowing how. This exercise forces rapid action decisions, breaking the inertia loop. Studies show computerised go/no-go training improves response inhibition in ADHD with effects lasting 2+ months.",
+    frequency:"Use this whenever you feel frozen or can't start. As a training tool, 3–4 times per week builds the neural pathway over 4–6 weeks."},
+  sort:{name:'Sort It',icon:'🌊',color:'var(--teal)',
+    what:"Items appear one at a time as questions. Sort each one into a category by tapping your choice. There are no wrong answers.",
+    why:"When you're overwhelmed, your brain is trying to hold everything at once and can't prioritise. This card-sort exercise forces rapid categorisation — the exact skill that freezes under overwhelm. The point isn't getting it 'right'. The point is that making decisions — any decisions — breaks the paralysis. Research in cognitive flexibility training shows this type of sorting task trains the prefrontal cortex to categorise under pressure.",
+    frequency:"Use this whenever everything feels like too much. The more you practise quick sorting, the easier real-world prioritising becomes."},
+  tag:{name:'Thought Tag',icon:'🔥',color:'var(--rose)',
+    what:"A thought appears on screen — the kind that loops in your head when you're panicking. Your job is to tag it: is this a fact, a feeling, a prediction, or an assumption?",
+    why:"This is cognitive defusion from Acceptance and Commitment Therapy (ACT). When you're panicking, thoughts feel like reality. Labelling a thought as a prediction or assumption creates psychological distance — it stops the thought from controlling you. Research shows ACT techniques reduce impulsivity, inattention, and anxiety in people with ADHD.",
+    frequency:"Use this when anxious thoughts are spiralling. Practising 3–4 times per week improves your ability to catch and label thoughts automatically."},
+  lock:{name:'Lock On',icon:'🌀',color:'var(--violet)',
+    what:"A glowing target appears among grey distractors. Tap the target as quickly as you can, and ignore everything else. More distractors appear as difficulty increases.",
+    why:"This is a selective attention task — the same type of exercise used in EndeavorRx, the only FDA-cleared digital therapeutic for ADHD. It trains your brain's attention filter to lock onto what matters and ignore what doesn't. Research across 5 clinical trials showed that after 4 weeks, one-third of participants no longer had a measurable attention deficit.",
+    frequency:"Use this when you've been distracted and need to refocus. For training, 3–5 times per week."},
+  shrink:{name:'Shrink It',icon:'🌫️',color:'var(--amber)',
+    what:"Type in everything that's competing for your attention. Then the app shows two items at a time: pick which one you should do first. Keep picking until one winner remains.",
+    why:"When you have no idea where to start, the problem isn't laziness — it's decision paralysis. This is based on CBT successive approximation: breaking an impossible open-ended decision ('what should I do?') into tiny binary choices ('this or that?'). Five simple choices later, you have a starting point — without the paralysis of trying to figure everything out at once.",
+    frequency:"Use this whenever you're staring at a to-do list and freezing."},
+  snap:{name:'Snap Win',icon:'✦',color:'var(--orange)',
+    what:"A grid of symbols appears. One of them is different — different shape or different colour. Find it and tap it as fast as you can. New rounds keep coming.",
+    why:"ADHD brains have lower baseline dopamine activity in the reward circuit. This exercise delivers rapid micro-wins with instant feedback — exactly the dopamine pattern your brain needs to build momentum. It's based on working memory and pattern recognition training, designed to create a 'win state' that carries over into whatever you do next.",
+    frequency:"Use this when you need a quick boost before tackling real work."},
+  reframe:{name:'Reframe',icon:'😰',color:'var(--blue)',
+    what:"A harsh, self-critical thought appears — the kind ADHD brains generate under pressure. You'll step through a structured process: look at the evidence for it, then the evidence against it, then find a balanced alternative. At the end, you'll see all three side by side.",
+    why:"This is cognitive restructuring from Cognitive Behavioural Therapy (CBT), specifically adapted from the Safren/Sprich protocol for adolescents with ADHD. It's not about positive thinking — it's about accurate thinking. Your brain under pressure generates distorted thoughts (catastrophising, all-or-nothing, self-labelling). This exercise trains you to catch and correct those distortions. Research shows CBT reduces ADHD symptoms that persist even with medication.",
+    frequency:"Use this when you're caught in a negative thought loop, especially around performance anxiety. 2–3 times per week builds the skill."},
+  body:{name:'Body Reset',icon:'🫁',color:'var(--teal)',
+    what:"Cross your arms over your chest and tap your left and right shoulders alternately, following the rhythm on screen. Then do a brief physical grounding exercise.",
+    why:"The first part is bilateral stimulation — alternating left-right sensory input that activates both brain hemispheres. It comes from EMDR therapy and research shows it reduces anxiety by engaging the parasympathetic nervous system (your body's 'calm down' system). The second part is proprioceptive input — pushing against a wall or pressing your palms together — which occupational therapists use to help ADHD patients regulate their physical arousal state.",
+    frequency:"Use this when your body and brain feel disconnected, or when anxiety is physical (tight chest, racing heart). Safe to use as often as needed."},
+  time:{name:'Time Check',icon:'⚡',color:'var(--green)',
+    what:"A shape appears on screen for a random number of seconds, then disappears. Your job: guess how many seconds it was visible. You'll see how close you were.",
+    why:"Time blindness is one of the most disabling and least understood symptoms of ADHD. Research shows children with ADHD need significantly longer intervals to accurately perceive time compared to controls. This exercise is based on temporal perception training (CPAT program) — it literally recalibrates your internal clock through repeated estimation and feedback. Over time, your time judgements become more accurate, which helps with everything from starting tasks to estimating how long homework will take.",
+    frequency:"Use this 3–4 times per week for best results. Improvement in time perception typically shows after 4–6 weeks of regular practice."},
+};
+
+const STATES=[
+  {id:'stuck',label:"I'm stuck",desc:"Can't get going",icon:'🧊',ex:'tap',color:'var(--blue)',grad:'linear-gradient(135deg,#5b8def,#4a6fd0)'},
+  {id:'over',label:"Overwhelmed",desc:"Too much at once",icon:'🌊',ex:'sort',color:'var(--teal)',grad:'linear-gradient(135deg,#4db8a4,#3a9e8c)'},
+  {id:'panic',label:"Panicking",desc:"Need help now",icon:'🔥',ex:'tag',color:'var(--rose)',grad:'linear-gradient(135deg,#c97080,#b05868)'},
+  {id:'distract',label:"Distracted",desc:"Need to refocus",icon:'🌀',ex:'lock',color:'var(--violet)',grad:'linear-gradient(135deg,#8b7ec8,#7568b0)'},
+  {id:'noplan',label:"No idea where to start",desc:"Everything is vague",icon:'🌫️',ex:'shrink',color:'var(--amber)',grad:'linear-gradient(135deg,#d4a054,#c08a3e)'},
+  {id:'quickwin',label:"Need a quick win",desc:"Build momentum",icon:'✦',ex:'snap',color:'var(--orange)',grad:'linear-gradient(135deg,#d48a54,#c07040)'},
+  {id:'scared',label:"Scared of underperforming",desc:"Pressure is too much",icon:'😰',ex:'reframe',color:'var(--blue)',grad:'linear-gradient(135deg,#5b8def,#4a6fd0)'},
+  {id:'working',label:"Losing focus",desc:"Brain is fading",icon:'⚡',ex:'time',color:'var(--green)',grad:'linear-gradient(135deg,#5ebd8a,#4aa874)'},
+  {id:'body',label:"Need a physical reset",desc:"Body is tense",icon:'🫁',ex:'body',color:'var(--teal)',grad:'linear-gradient(135deg,#4db8a4,#3a9e8c)'},
+];
+
+// ═══════════════════════════════════════════════════════════════
+// APP CONTEXT
+// ═══════════════════════════════════════════════════════════════
+const Ctx=createContext();
+function Provider({children}){
+  const[data,setR]=useState(()=>load()||defaults());
+  const[page,setPage]=useState(data.onboarded?(data.guideSeen?'home':'guide'):'onboard');
+  const[pp,setPP]=useState({});
+  const setData=useCallback(fn=>{setR(p=>{const n=typeof fn==='function'?fn(p):fn;save(n);return n})},[]);
+  const nav=useCallback((p,props={})=>{setPage(p);setPP(props);window.scrollTo(0,0);sfxTransition()},[]);
+  const addXP=useCallback((amt,ex)=>{
+    setData(p=>({...p,xp:p.xp+amt,level:Math.floor((p.xp+amt)/120)+1,
+      counts:{...p.counts,[ex]:p.counts[ex]+1},sessionsTotal:p.sessionsTotal+1,
+      history:[{ex,xp:amt,ts:Date.now()},...p.history].slice(0,50)}));
+  },[setData]);
+  const bumpDiff=useCallback((ex,d)=>{setData(p=>({...p,diff:{...p.diff,[ex]:Math.max(1,Math.min(5,p.diff[ex]+d))}}))},[setData]);
+  const val=useMemo(()=>({data,setData,page,pp,nav,addXP,bumpDiff}),[data,setData,page,pp,nav,addXP,bumpDiff]);
+  return <Ctx.Provider value={val}>{children}</Ctx.Provider>;
+}
+function useApp(){return useContext(Ctx)}
+
+// ═══════════════════════════════════════════════════════════════
+// SHARED UI
+// ═══════════════════════════════════════════════════════════════
+function TopBar({title,onBack,right}){
+  return(
+    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'14px 0',borderBottom:'1px solid var(--border-subtle)',marginBottom:4}}>
+      <div style={{display:'flex',alignItems:'center',gap:10}}>
+        {onBack&&<button onClick={onBack} style={{background:'none',color:'var(--text-secondary)',fontSize:'1.1rem',padding:'4px 8px',borderRadius:6}}>←</button>}
+        <h2 style={{fontSize:'1rem',fontWeight:600}}>{title}</h2>
+      </div>
+      {right}
+    </div>
+  );
+}
+function Btn({children,variant='primary',size='md',style,...props}){
+  const base={display:'inline-flex',alignItems:'center',justifyContent:'center',gap:8,fontWeight:500,borderRadius:'var(--radius-sm)',transition:'all 0.15s',
+    ...(size==='sm'?{padding:'6px 14px',fontSize:'0.82rem'}:size==='lg'?{padding:'14px 28px',fontSize:'1rem'}:{padding:'10px 20px',fontSize:'0.9rem'})};
+  const vars={primary:{background:'var(--blue)',color:'#fff'},secondary:{background:'var(--bg-card)',color:'var(--text-primary)',border:'1px solid var(--border)'},ghost:{background:'transparent',color:'var(--blue)'},success:{background:'var(--green)',color:'#0b1120'}};
+  return <button {...props} style={{...base,...vars[variant],...style}}>{children}</button>;
+}
+function Card({children,style,onClick}){
+  return <div onClick={onClick} style={{background:'var(--bg-card)',border:'1px solid var(--border-subtle)',borderRadius:'var(--radius)',padding:16,cursor:onClick?'pointer':'default',transition:'all 0.15s',...style}}>{children}</div>;
+}
+function BottomNav(){
+  const{page,nav}=useApp();
+  return(
+    <div style={{position:'fixed',bottom:0,left:0,right:0,background:'var(--bg-base)',borderTop:'1px solid var(--border-subtle)',display:'flex',justifyContent:'center',gap:0,padding:'6px 0 env(safe-area-inset-bottom,6px)',zIndex:100,backdropFilter:'blur(16px)',WebkitBackdropFilter:'blur(16px)'}}>
+      {[{id:'home',icon:'⚡',label:'Home'},{id:'profile',icon:'📊',label:'Dashboard'},{id:'guide',icon:'❓',label:'Guide'},{id:'support',icon:'💙',label:'Support'}].map(i=>{
+        const active=page===i.id;
+        return <button key={i.id} onClick={()=>nav(i.id)} style={{background:'none',display:'flex',flexDirection:'column',alignItems:'center',gap:1,padding:'4px 18px',color:active?'var(--blue)':'var(--text-muted)',fontSize:'0.65rem',fontWeight:active?600:400,transition:'color 0.15s'}}>
+          <span style={{fontSize:'1.15rem'}}>{i.icon}</span>{i.label}
+        </button>;
+      })}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// ONBOARDING
+// ═══════════════════════════════════════════════════════════════
+function Onboard(){
+  const{data,setData,nav}=useApp();
+  const[name,setName]=useState(data.name||'');
+  const[step,setStep]=useState(0);
+  function finish(){setData(p=>({...p,name:name||'mate',onboarded:true}));nav('guide');}
+
+  if(step===0)return(
+    <div className="slide-up" style={{display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',minHeight:'100vh',padding:24,textAlign:'center'}}>
+      <div style={{fontSize:'2.5rem',marginBottom:16}}>🧠</div>
+      <h1 style={{fontSize:'2rem',fontWeight:800,marginBottom:8,background:'linear-gradient(135deg,var(--blue),var(--teal))',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent'}}>Unstuck</h1>
+      <p style={{color:'var(--text-secondary)',fontSize:'1rem',maxWidth:360,lineHeight:1.7,marginBottom:6}}>Your brain works differently. That's not a bug.</p>
+      <p style={{color:'var(--text-muted)',fontSize:'0.85rem',maxWidth:340,lineHeight:1.6,marginBottom:36}}>Interactive exercises that shift your brain state when you're stuck, overwhelmed, or spiralling. Based on clinical research. Built for ADHD.</p>
+      <Btn size="lg" onClick={()=>setStep(1)}>Let's go</Btn>
+    </div>
+  );
+  return(
+    <div className="slide-up" style={{display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',minHeight:'100vh',padding:24,textAlign:'center'}}>
+      <h2 style={{fontSize:'1.3rem',fontWeight:600,marginBottom:6}}>What should I call you?</h2>
+      <p style={{color:'var(--text-muted)',fontSize:'0.85rem',marginBottom:20}}>First name is fine.</p>
+      <input value={name} onChange={e=>setName(e.target.value)} placeholder="Your name"
+        style={{background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:'var(--radius-sm)',padding:'14px 20px',fontSize:'1.1rem',color:'var(--text-primary)',width:'100%',maxWidth:280,textAlign:'center',outline:'none'}}
+        onFocus={e=>e.target.style.borderColor='var(--blue)'}
+        onBlur={e=>e.target.style.borderColor='var(--border)'}
+        onKeyDown={e=>e.key==='Enter'&&finish()}/>
+      <div style={{marginTop:20}}><Btn size="lg" onClick={finish}>Start</Btn></div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// GUIDE — How to use Unstuck
+// ═══════════════════════════════════════════════════════════════
+function Guide(){
+  const{data,setData,nav}=useApp();
+  function markSeen(){setData(p=>({...p,guideSeen:true}));nav('home');}
+  return(
+    <div className="app-container fade-in">
+      <TopBar title="How Unstuck works" right={data.guideSeen?<Btn variant="ghost" size="sm" onClick={()=>nav('home')}>Close</Btn>:null}/>
+      <div style={{padding:'16px 0'}}>
+        <div style={{marginBottom:24}}>
+          <h3 style={{fontSize:'1rem',fontWeight:600,marginBottom:8,color:'var(--blue)'}}>What is this?</h3>
+          <p style={{color:'var(--text-secondary)',fontSize:'0.88rem',lineHeight:1.7}}>
+            Unstuck is a collection of interactive brain exercises mapped to how you're feeling. Each exercise is based on techniques from clinical psychology and neuroscience — specifically adapted for ADHD brains.
+          </p>
+          <p style={{color:'var(--text-secondary)',fontSize:'0.88rem',lineHeight:1.7,marginTop:8}}>
+            It's not a planner. It's not a meditation app. It's a brain gym that helps you shift gears when your brain is stuck in the wrong one.
+          </p>
+        </div>
+        <div style={{marginBottom:24}}>
+          <h3 style={{fontSize:'1rem',fontWeight:600,marginBottom:8,color:'var(--blue)'}}>How to use it</h3>
+          <p style={{color:'var(--text-secondary)',fontSize:'0.88rem',lineHeight:1.7}}>
+            Open the app and tap whichever tile matches how you're feeling right now. Each tile leads to a specific exercise designed to shift that state. The exercises take 30 seconds to 3 minutes. That's it.
+          </p>
+        </div>
+        <div style={{marginBottom:24}}>
+          <h3 style={{fontSize:'1rem',fontWeight:600,marginBottom:8,color:'var(--blue)'}}>How often should I use it?</h3>
+          <p style={{color:'var(--text-secondary)',fontSize:'0.88rem',lineHeight:1.7}}>
+            <strong style={{color:'var(--text-primary)'}}>In the moment:</strong> Any time you're stuck, overwhelmed, panicking, or distracted — open it and do the exercise. Once is enough to shift your state.
+          </p>
+          <p style={{color:'var(--text-secondary)',fontSize:'0.88rem',lineHeight:1.7,marginTop:8}}>
+            <strong style={{color:'var(--text-primary)'}}>As training:</strong> For lasting improvement, research suggests using cognitive training exercises 3–5 times per week. Most studies show measurable changes in attention, inhibitory control, and time perception after 4–6 weeks of regular practice.
+          </p>
+        </div>
+        <div style={{marginBottom:24}}>
+          <h3 style={{fontSize:'1rem',fontWeight:600,marginBottom:8,color:'var(--blue)'}}>What if I don't feel different after an exercise?</h3>
+          <p style={{color:'var(--text-secondary)',fontSize:'0.88rem',lineHeight:1.7}}>
+            That's normal, and it doesn't mean it's not working. Some exercises create an immediate shift (like the breathing reset or the quick win game). Others — like attention training, thought tagging, and time perception — are building neural pathways that strengthen over weeks, not minutes.
+          </p>
+          <p style={{color:'var(--text-secondary)',fontSize:'0.88rem',lineHeight:1.7,marginTop:8}}>
+            Think of it like going to the gym: you don't get stronger after one session, but the session still did something. If you use Unstuck regularly for 4–6 weeks, the research says your brain will respond differently to the situations that currently feel impossible.
+          </p>
+          <p style={{color:'var(--text-secondary)',fontSize:'0.88rem',lineHeight:1.7,marginTop:8}}>
+            If one exercise doesn't click for you, try a different one. Not every tool works for every person.
+          </p>
+        </div>
+        <div style={{marginBottom:24}}>
+          <h3 style={{fontSize:'1rem',fontWeight:600,marginBottom:8,color:'var(--blue)'}}>Can I do more than one exercise?</h3>
+          <p style={{color:'var(--text-secondary)',fontSize:'0.88rem',lineHeight:1.7}}>
+            Yes. There's no limit. Some days you might just need one quick exercise. Other days you might cycle through a few. Follow what feels useful. The dashboard tracks your patterns over time so you can see what you gravitate towards and what's helping.
+          </p>
+        </div>
+        <Card style={{marginBottom:24,background:'rgba(91,141,239,0.06)',borderColor:'rgba(91,141,239,0.15)'}}>
+          <p style={{fontSize:'0.85rem',color:'var(--text-secondary)',lineHeight:1.6}}>
+            <strong style={{color:'var(--text-primary)'}}>Important:</strong> Unstuck is not a replacement for professional support. It uses evidence-based techniques, but it's not a diagnostic tool or therapy. If you're struggling, please talk to a psychologist, counsellor, or trusted adult.
+          </p>
+        </Card>
+        <Btn size="lg" onClick={markSeen} style={{width:'100%'}}>Got it — let's go</Btn>
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// HOME
+// ═══════════════════════════════════════════════════════════════
+function Home(){
+  const{data,nav}=useApp();
+  const h=new Date().getHours();
+  const greeting=h<12?'Morning':h<17?'Afternoon':'Evening';
+  const xpInLvl=data.xp%120;
+  return(
+    <div className="app-container fade-in" style={{paddingTop:16,paddingBottom:80}}>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:24}}>
+        <div>
+          <div style={{color:'var(--text-muted)',fontSize:'0.8rem',marginBottom:2}}>{greeting}</div>
+          <h1 style={{fontSize:'1.4rem',fontWeight:700}}>{data.name}</h1>
+        </div>
+        <button onClick={()=>nav('profile')} style={{background:'var(--bg-card)',border:'1px solid var(--border-subtle)',borderRadius:'var(--radius-sm)',padding:'6px 12px',display:'flex',alignItems:'center',gap:8}}>
+          <span style={{fontSize:'0.8rem',fontWeight:600,color:'var(--blue)'}}>Lv {data.level}</span>
+          <div style={{width:40,height:4,borderRadius:2,background:'var(--border)',overflow:'hidden'}}>
+            <div style={{width:`${(xpInLvl/120)*100}%`,height:'100%',background:'var(--blue)',borderRadius:2,transition:'width 0.3s'}}/>
+          </div>
+        </button>
+      </div>
+      <h2 style={{fontSize:'0.95rem',fontWeight:500,color:'var(--text-secondary)',marginBottom:14}}>Where's your head at?</h2>
+      <div className="tile-grid">
+        {STATES.map(s=>(
+          <button key={s.id} onClick={()=>nav(s.ex)}
+            style={{background:'var(--bg-card)',border:'1px solid var(--border-subtle)',borderRadius:'var(--radius)',padding:'14px 12px',textAlign:'left',display:'flex',alignItems:'flex-start',gap:10,transition:'all 0.15s'}}>
+            <div style={{width:36,height:36,borderRadius:10,background:s.grad,display:'flex',alignItems:'center',justifyContent:'center',fontSize:'1rem',flexShrink:0}}>{s.icon}</div>
+            <div><div style={{fontWeight:500,fontSize:'0.86rem',lineHeight:1.3}}>{s.label}</div><div style={{color:'var(--text-muted)',fontSize:'0.73rem',marginTop:2}}>{s.desc}</div></div>
+          </button>
+        ))}
+      </div>
+      <p style={{textAlign:'center',fontSize:'0.7rem',color:'var(--text-muted)',marginTop:20,lineHeight:1.5}}>
+        Unstuck is not a medical tool or crisis service. <button onClick={()=>nav('support')} style={{background:'none',color:'var(--text-muted)',textDecoration:'underline',fontSize:'0.7rem'}}>Need support?</button>
+      </p>
+      <BottomNav/>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// PROFILE DASHBOARD
+// ═══════════════════════════════════════════════════════════════
+function Profile(){
+  const{data,nav}=useApp();
+  const xpInLvl=data.xp%120;
+  const names={tap:'Inertia Tap',sort:'Sort It',tag:'Thought Tag',lock:'Lock On',shrink:'Shrink It',snap:'Snap Win',reframe:'Reframe',body:'Body Reset',time:'Time Check'};
+  const stateMap={tap:'stuck',sort:'overwhelmed',tag:'panicking',lock:'distracted',shrink:'unsure where to start',snap:'needing quick wins',reframe:'worried about performance',body:'physically tense',time:'losing focus'};
+
+  // Find most-used exercise
+  const sorted=Object.entries(data.counts).filter(([_,v])=>v>0).sort((a,b)=>b[1]-a[1]);
+  const topEx=sorted[0];
+  let insight='';
+  let advice='';
+  if(topEx){
+    const[exId,count]=topEx;
+    insight=`You've been feeling ${stateMap[exId]} more than anything else — you've used ${names[exId]} ${count} time${count>1?'s':''}.`;
+    const adviceMap={
+      tap:"Your brain frequently struggles with inertia — the gap between wanting to do something and actually starting. This is one of the most common ADHD patterns. Keep using Inertia Tap regularly, and try pairing it with a real task immediately after: finish the exercise, then open your schoolwork within 10 seconds while the momentum is fresh.",
+      sort:"You're often overwhelmed by too many competing demands. This is your working memory being overloaded — a core ADHD trait. Keep practising sorting, and try doing it with your actual tasks written on paper too. The skill transfers: the more you practise quick decisions here, the faster you'll be able to triage in real life.",
+      tag:"Anxious thought spirals are a big pattern for you. This is common when ADHD and anxiety overlap — your brain generates worst-case scenarios faster than it can reality-check them. Regular thought tagging builds the 'pause and label' reflex. Over 4–6 weeks, you'll start catching these thoughts in real life before they take over.",
+      lock:"Distraction is your most frequent state. Your attention filter — the brain system that decides what to focus on and what to ignore — needs training. Keep doing Lock On regularly. Research shows selective attention training produces measurable improvement after 4 weeks of consistent use.",
+      shrink:"Decision paralysis comes up a lot for you. When everything feels equally important (or equally impossible), your brain stalls. Shrink It trains the muscle of quick elimination. Try using it with your actual homework list — type in everything due this week and let the exercise pick your starting point.",
+      snap:"You frequently need momentum boosts. Your dopamine system needs quick wins to get going — that's not a weakness, it's just how your brain's reward circuit works. Use Snap Win as a launchpad: do the exercise, then immediately pivot to a real task within 15 seconds.",
+      reframe:"Performance anxiety is a major pattern for you. ADHD brains are prone to harsh self-talk because years of struggling create deep 'I'm not good enough' beliefs. Regular reframing rewires those neural pathways. It takes time — 4–8 weeks of practice — but the research shows it works.",
+      body:"Your body frequently needs resetting — you're carrying physical tension that blocks mental function. This is your nervous system getting stuck in fight-or-flight mode. The bilateral stimulation and proprioceptive exercises directly target this. Try doing a Body Reset as the first thing when you sit down to study.",
+      time:"Time perception is a consistent challenge for you. This is one of the most measurable ADHD deficits — and one of the most trainable. Keep using Time Check regularly. Studies show improvement after 4–6 weeks. You can also practise offline: before any task, guess how long it will take, then time yourself and compare.",
+    };
+    advice=adviceMap[exId]||'';
+  }
+
+  function resetAll(){if(confirm('Reset all data? This can\'t be undone.')){localStorage.removeItem(SK);window.location.reload();}}
+
+  return(
+    <div className="app-container fade-in" style={{paddingBottom:80}}>
+      <TopBar title="Dashboard" onBack={()=>nav('home')}/>
+      <div style={{padding:'16px 0'}}>
+        {/* Level */}
+        <div style={{textAlign:'center',marginBottom:24}}>
+          <div style={{fontSize:'2.2rem',fontWeight:800,color:'var(--blue)'}}>{data.level}</div>
+          <div style={{fontSize:'0.75rem',color:'var(--text-muted)',marginBottom:6}}>Level</div>
+          <div style={{width:120,height:5,borderRadius:3,background:'var(--border)',margin:'0 auto',overflow:'hidden'}}>
+            <div style={{width:`${(xpInLvl/120)*100}%`,height:'100%',background:'var(--blue)',borderRadius:3,transition:'width 0.3s'}}/>
+          </div>
+          <div style={{fontSize:'0.72rem',color:'var(--text-muted)',marginTop:4}}>{xpInLvl}/120 XP to next level</div>
+        </div>
+
+        {/* Stats row */}
+        <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8,marginBottom:24}}>
+          <Card style={{textAlign:'center',padding:'12px 8px'}}><div style={{fontSize:'1.3rem',fontWeight:700,color:'var(--blue)'}}>{data.sessionsTotal}</div><div style={{fontSize:'0.7rem',color:'var(--text-muted)'}}>Sessions</div></Card>
+          <Card style={{textAlign:'center',padding:'12px 8px'}}><div style={{fontSize:'1.3rem',fontWeight:700,color:'var(--green)'}}>{data.xp}</div><div style={{fontSize:'0.7rem',color:'var(--text-muted)'}}>Total XP</div></Card>
+          <Card style={{textAlign:'center',padding:'12px 8px'}}><div style={{fontSize:'1.3rem',fontWeight:700,color:'var(--teal)'}}>{Object.values(data.counts).filter(v=>v>0).length}/9</div><div style={{fontSize:'0.7rem',color:'var(--text-muted)'}}>Exercises tried</div></Card>
+        </div>
+
+        {/* Insight */}
+        {topEx?(
+          <Card style={{marginBottom:20,background:'rgba(91,141,239,0.06)',borderColor:'rgba(91,141,239,0.15)'}}>
+            <h3 style={{fontSize:'0.9rem',fontWeight:600,marginBottom:6,color:'var(--blue)'}}>Your pattern</h3>
+            <p style={{fontSize:'0.88rem',color:'var(--text-secondary)',lineHeight:1.6,marginBottom:10}}>{insight}</p>
+            <p style={{fontSize:'0.85rem',color:'var(--text-secondary)',lineHeight:1.6}}>{advice}</p>
+          </Card>
+        ):(
+          <Card style={{marginBottom:20}}><p style={{color:'var(--text-muted)',fontSize:'0.88rem'}}>Complete a few exercises and your patterns will appear here.</p></Card>
+        )}
+
+        {/* Exercise breakdown */}
+        {sorted.length>0&&<>
+          <h3 style={{fontSize:'0.85rem',color:'var(--text-muted)',fontWeight:500,marginBottom:8}}>Exercise history</h3>
+          <div style={{display:'flex',flexDirection:'column',gap:6,marginBottom:24}}>
+            {sorted.map(([k,v])=>(
+              <div key={k} style={{display:'flex',alignItems:'center',gap:10,padding:'8px 12px',background:'var(--bg-card)',borderRadius:'var(--radius-sm)',border:'1px solid var(--border-subtle)'}}>
+                <span style={{fontSize:'0.85rem',flex:1}}>{names[k]}</span>
+                <span style={{fontSize:'0.85rem',fontWeight:600,color:'var(--blue)'}}>{v}×</span>
+                <span style={{fontSize:'0.7rem',color:'var(--text-muted)'}}>Diff {data.diff[k]}</span>
+              </div>
+            ))}
+          </div>
+        </>}
+        <button onClick={resetAll} style={{background:'none',color:'var(--text-muted)',fontSize:'0.78rem',textDecoration:'underline'}}>Reset all data</button>
+      </div>
+      <BottomNav/>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// EXERCISE SHELL — intro with clinical context, result with encouragement
+// ═══════════════════════════════════════════════════════════════
+function ExShell({id,children,onComplete}){
+  const{nav}=useApp();
+  const m=EX_META[id];
+  const[phase,setPhase]=useState('intro');
+  const[result,setResult]=useState(null);
+  function done(r){sfxComplete();setResult(r);setPhase('done');if(onComplete)onComplete(r);}
+
+  if(phase==='intro')return(
+    <div className="app-container slide-up">
+      <TopBar title={m.name} onBack={()=>nav('home')}/>
+      <div style={{padding:'20px 0'}}>
+        <div style={{display:'flex',alignItems:'center',gap:12,marginBottom:16}}>
+          <div style={{width:52,height:52,borderRadius:14,background:`${m.color}15`,display:'flex',alignItems:'center',justifyContent:'center',fontSize:'1.6rem',border:`1px solid ${m.color}25`}}>{m.icon}</div>
+          <h2 style={{fontSize:'1.2rem',fontWeight:700}}>{m.name}</h2>
+        </div>
+        <div style={{marginBottom:16}}>
+          <h3 style={{fontSize:'0.85rem',fontWeight:600,color:m.color,marginBottom:6}}>What you'll do</h3>
+          <p style={{color:'var(--text-secondary)',fontSize:'0.88rem',lineHeight:1.7}}>{m.what}</p>
+        </div>
+        <div style={{marginBottom:16}}>
+          <h3 style={{fontSize:'0.85rem',fontWeight:600,color:m.color,marginBottom:6}}>Why this helps</h3>
+          <p style={{color:'var(--text-secondary)',fontSize:'0.88rem',lineHeight:1.7}}>{m.why}</p>
+        </div>
+        <div style={{marginBottom:24}}>
+          <h3 style={{fontSize:'0.85rem',fontWeight:600,color:m.color,marginBottom:6}}>How often</h3>
+          <p style={{color:'var(--text-secondary)',fontSize:'0.88rem',lineHeight:1.7}}>{m.frequency}</p>
+        </div>
+        <Btn size="lg" onClick={()=>setPhase('active')} style={{width:'100%'}}>Start exercise</Btn>
+      </div>
+    </div>
+  );
+
+  if(phase==='done'&&result)return(
+    <div className="app-container slide-up">
+      <TopBar title="Done" onBack={()=>nav('home')}/>
+      <div style={{textAlign:'center',padding:'32px 0'}}>
+        <div style={{fontSize:'2.5rem',marginBottom:14}} className="pop">✦</div>
+        <h2 style={{fontSize:'1.2rem',fontWeight:700,marginBottom:6}}>{result.headline}</h2>
+        <p style={{color:'var(--text-secondary)',fontSize:'0.9rem',marginBottom:8,lineHeight:1.7,maxWidth:380,margin:'0 auto 8px'}}>{result.message}</p>
+        {result.encouragement&&<p style={{color:'var(--teal)',fontSize:'0.85rem',lineHeight:1.6,maxWidth:380,margin:'0 auto 6px',fontStyle:'italic'}}>{result.encouragement}</p>}
+        {result.progress&&<p style={{color:'var(--text-muted)',fontSize:'0.82rem',lineHeight:1.6,maxWidth:380,margin:'0 auto 20px'}}>{result.progress}</p>}
+        {result.stats&&<div style={{display:'flex',justifyContent:'center',gap:24,marginBottom:24}}>
+          {result.stats.map((s,i)=><div key={i}><div style={{fontSize:'1.5rem',fontWeight:700,color:m.color}}>{s.value}</div><div style={{fontSize:'0.72rem',color:'var(--text-muted)'}}>{s.label}</div></div>)}
+        </div>}
+        <div style={{display:'flex',flexDirection:'column',gap:8,maxWidth:280,margin:'0 auto'}}>
+          <Btn onClick={()=>setPhase('intro')}>Go again</Btn>
+          <Btn variant="secondary" onClick={()=>nav('home')}>Back home</Btn>
+        </div>
+      </div>
+    </div>
+  );
+
+  return <div className="app-container"><TopBar title={m.name} onBack={()=>nav('home')}/>{typeof children==='function'?children({onDone:done}):children}</div>;
+}
+
+// ═══════════════════════════════════════════════════════════════
+// EXERCISE 1: INERTIA TAP
+// ═══════════════════════════════════════════════════════════════
+function InertiaTap(){
+  const{data,addXP,bumpDiff}=useApp();const d=data.diff.tap;
+  return <ExShell id="tap">{({onDone})=><TapGame diff={d} onDone={(score,acc)=>{
+    const xp=Math.round(10+acc*20);addXP(xp,'tap');
+    if(acc>0.85)bumpDiff('tap',1);if(acc<0.5)bumpDiff('tap',-1);
+    onDone({headline:acc>0.8?'Sharp reflexes.':'Getting faster.',
+      message:acc>0.8?'Your brain just shifted from freeze to action. That gear change is exactly what this exercise trains.':'Your reaction time is building. Every session strengthens the neural pathway between deciding and doing.',
+      encouragement:'The fact that you opened this app when you were stuck is already a win. Most people stay frozen.',
+      progress:`You've done Inertia Tap ${data.counts.tap+1} time${data.counts.tap>0?'s':''}. Consistent use over 4–6 weeks builds lasting improvement in task initiation.`,
+      stats:[{value:score,label:'Taps'},{value:Math.round(acc*100)+'%',label:'Accuracy'}]});
+  }}/>}</ExShell>;
+}
+function TapGame({diff,onDone}){
+  const[circles,setCircles]=useState([]);const[score,setScore]=useState(0);const[falseHits,setFalseHits]=useState(0);
+  const[total,setTotal]=useState(0);const[timeLeft,setTimeLeft]=useState(45);const[started,setStarted]=useState(false);
+  const intRef=useRef(null);const spRef=useRef(null);
+  const spawnRate=Math.max(400,1000-diff*120);
+  useEffect(()=>{
+    setStarted(true);
+    intRef.current=setInterval(()=>setTimeLeft(p=>{if(p<=1){clearInterval(intRef.current);clearInterval(spRef.current);return 0}return p-1}),1000);
+    spRef.current=setInterval(()=>{
+      const isGo=Math.random()<0.7;const id=Date.now()+Math.random();
+      setCircles(p=>[...p.slice(-8),{id,x:8+Math.random()*78,y:8+Math.random()*74,isGo,alive:true,born:Date.now()}]);
+      if(isGo)setTotal(p=>p+1);
+    },spawnRate);
+    return()=>{clearInterval(intRef.current);clearInterval(spRef.current)};
+  },[]);
+  useEffect(()=>{const t=setTimeout(()=>setCircles(p=>p.filter(c=>Date.now()-c.born<1200)),1300);return()=>clearTimeout(t)},[circles.length]);
+  useEffect(()=>{if(timeLeft===0&&started){const acc=Math.max(0,score/(score+falseHits+Math.max(0,(total||1)-score)));setTimeout(()=>onDone(score,acc),500);}},[timeLeft]);
+  function tap(c){if(c.isGo){sfxTap();setScore(p=>p+1)}else{sfxWrong();setFalseHits(p=>p+1)}setCircles(p=>p.map(x=>x.id===c.id?{...x,alive:false,hit:c.isGo,bad:!c.isGo}:x));}
+  return(
+    <div style={{padding:'12px 0'}}>
+      <div style={{display:'flex',justifyContent:'space-between',marginBottom:10}}>
+        <span style={{fontSize:'0.85rem',color:'var(--text-secondary)'}}>Score: <strong>{score}</strong></span>
+        <span style={{fontSize:'1.1rem',fontWeight:700,fontVariantNumeric:'tabular-nums',color:timeLeft<=10?'var(--rose)':'var(--text-primary)'}}>{timeLeft}s</span>
+      </div>
+      <div className="game-area">
+        {circles.map(c=><button key={c.id} onClick={()=>c.alive&&tap(c)} style={{position:'absolute',left:`${c.x}%`,top:`${c.y}%`,width:50,height:50,borderRadius:'50%',background:!c.alive?(c.hit?'var(--green)':c.bad?'var(--rose)':'transparent'):c.isGo?'var(--green)':'var(--rose)',opacity:c.alive?1:0,transform:c.alive?'scale(1)':'scale(1.3)',transition:'all 0.15s',border:'none',cursor:'pointer',boxShadow:c.alive?`0 0 14px ${c.isGo?'rgba(94,189,138,0.4)':'rgba(201,112,128,0.3)'}`:0}}/>)}
+        {timeLeft===0&&<div style={{position:'absolute',inset:0,display:'flex',alignItems:'center',justifyContent:'center',background:'rgba(11,17,32,0.8)',fontSize:'1.1rem',fontWeight:600}}>Time's up</div>}
+      </div>
+      <div style={{display:'flex',justifyContent:'center',gap:16,marginTop:10,fontSize:'0.78rem',color:'var(--text-muted)'}}><span>🟢 Tap green</span><span>🔴 Ignore red</span></div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// EXERCISE 2: SORT IT
+// ═══════════════════════════════════════════════════════════════
+function SortIt(){
+  const{data,addXP,bumpDiff}=useApp();
+  return <ExShell id="sort">{({onDone})=><SortGame diff={data.diff.sort} count={data.counts.sort} onDone={(sorted,total,distribution)=>{
+    const xp=Math.round(8+sorted*2);addXP(xp,'sort');if(sorted>=total)bumpDiff('sort',1);
+    // Analyse distribution for insight
+    let insight='';
+    if(distribution){
+      const entries=Object.entries(distribution);
+      const max=entries.reduce((a,b)=>b[1]>a[1]?b:a,['',0]);
+      if(max[1]>=total*0.6)insight=`You put most items in "${max[0]}". If you're putting everything in one category, that might be avoidance disguised as prioritisation. Try challenging yourself: move at least one item out of that pile.`;
+    }
+    onDone({headline:'Sorted.',
+      message:insight||'You just forced your brain to categorise under pressure — the exact thing it freezes on when overwhelmed. Each time you practise this, the real-world version gets a little easier.',
+      encouragement:'Overwhelm isn\'t about how much you have to do. It\'s about your brain trying to hold it all at once. You just proved it doesn\'t have to.',
+      progress:`You've used Sort It ${data.counts.sort+1} time${data.counts.sort>0?'s':''}. Regular sorting practice directly improves cognitive flexibility — your brain's ability to switch between tasks and priorities.`,
+      stats:[{value:sorted,label:'Sorted'},{value:total,label:'Total'}]});
+  }}/>}</ExShell>;
+}
+function SortGame({diff,count,onDone}){
+  const sortSet=useMemo(()=>{const s=SORT_SETS[count%SORT_SETS.length];const ct=Math.min(5+diff,s.items.length);return{...s,items:[...s.items].sort(()=>Math.random()-0.5).slice(0,ct)}},[diff,count]);
+  const[idx,setIdx]=useState(0);const[sorted,setSorted]=useState(0);const[fb,setFb]=useState(null);
+  const[distribution,setDistribution]=useState({});
+  const card=sortSet.items[idx];const total=sortSet.items.length;
+  function pick(cat){
+    sfxTap();setSorted(p=>p+1);setFb(cat);
+    setDistribution(p=>({...p,[cat]:(p[cat]||0)+1}));
+    setTimeout(()=>{setFb(null);if(idx>=total-1)onDone(sorted+1,total,{...distribution,[cat]:(distribution[cat]||0)+1});else setIdx(p=>p+1)},300);
+  }
+  if(!card)return null;
+  return(
+    <div style={{padding:'12px 0'}}>
+      <div style={{marginBottom:12}}>
+        <h3 style={{fontSize:'0.95rem',fontWeight:600,marginBottom:4}}>{sortSet.title}</h3>
+        <p style={{color:'var(--text-muted)',fontSize:'0.8rem',lineHeight:1.5}}>{sortSet.subtitle}</p>
+      </div>
+      <div style={{display:'flex',justifyContent:'space-between',marginBottom:10}}>
+        <span style={{fontSize:'0.82rem',color:'var(--text-muted)'}}>{sorted}/{total} sorted</span>
+        <div style={{width:80,height:4,borderRadius:2,background:'var(--border)',overflow:'hidden'}}><div style={{width:`${(sorted/total)*100}%`,height:'100%',background:'var(--teal)',borderRadius:2,transition:'width 0.3s'}}/></div>
+      </div>
+      <div className="pop" key={idx} style={{background:'var(--bg-elevated)',border:'1px solid var(--border)',borderRadius:'var(--radius)',padding:'24px 18px',textAlign:'center',marginBottom:16,minHeight:80,display:'flex',alignItems:'center',justifyContent:'center'}}>
+        <span style={{fontSize:'1rem',fontWeight:500,lineHeight:1.5}}>{card}</span>
+      </div>
+      <div style={{display:'flex',flexDirection:'column',gap:8}}>
+        {sortSet.categories.map(cat=>(
+          <button key={cat} onClick={()=>pick(cat)} style={{padding:'14px 16px',borderRadius:'var(--radius-sm)',fontSize:'0.9rem',fontWeight:500,textAlign:'left',background:fb===cat?'rgba(77,184,164,0.12)':'var(--bg-card)',color:fb===cat?'var(--teal)':'var(--text-primary)',border:`1px solid ${fb===cat?'var(--teal)':'var(--border-subtle)'}`,transition:'all 0.15s'}}>{cat}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// EXERCISE 3: THOUGHT TAG
+// ═══════════════════════════════════════════════════════════════
+function ThoughtTag(){
+  const{data,addXP,bumpDiff}=useApp();
+  return <ExShell id="tag">{({onDone})=><TagGame diff={data.diff.tag} count={data.counts.tag} onDone={(correct,total)=>{
+    const acc=correct/Math.max(total,1);const xp=Math.round(10+acc*20);addXP(xp,'tag');
+    if(acc>0.8)bumpDiff('tag',1);if(acc<0.4)bumpDiff('tag',-1);
+    onDone({headline:acc>0.75?'You see through them.':'Getting sharper.',
+      message:acc>0.75?'You correctly identified most thought types. When you can name a thought as a prediction or assumption rather than a fact, it loses its grip on you.':'Every round builds your ability to catch distorted thinking before it spirals. The speed will come with practice.',
+      encouragement:'Most people never learn to separate their thoughts from reality. You\'re training a skill that even many adults don\'t have.',
+      progress:`You've done Thought Tag ${data.counts.tag+1} time${data.counts.tag>0?'s':''}. ACT research shows this skill becomes automatic after regular practice — you'll start catching thoughts in real life.`,
+      stats:[{value:correct,label:'Correct'},{value:Math.round(acc*100)+'%',label:'Accuracy'}]});
+  }}/>}</ExShell>;
+}
+function TagGame({diff,count,onDone}){
+  const thoughts=useMemo(()=>[...THOUGHTS].sort(()=>Math.random()-0.5).slice(0,8+diff*2),[diff,count]);
+  const[idx,setIdx]=useState(0);const[correct,setCorrect]=useState(0);const[fb,setFb]=useState(null);const[showAns,setShowAns]=useState(null);
+  const cats=['fact','feeling','prediction','assumption'];
+  const labels={fact:'Fact',feeling:'Feeling',prediction:'Prediction',assumption:'Assumption'};
+  const colors={fact:'var(--teal)',feeling:'var(--rose)',prediction:'var(--amber)',assumption:'var(--violet)'};
+  const descs={fact:'Something objectively true and verifiable',feeling:'An emotional state, not a fact about the world',prediction:'A guess about the future that hasn\'t happened yet',assumption:'A belief you\'re treating as true without evidence'};
+  const t=thoughts[idx];const total=thoughts.length;
+  function pick(cat){
+    const ok=cat===t.cat;if(ok){sfxCorrect();setCorrect(p=>p+1)}else sfxWrong();
+    setFb(ok?'correct':'wrong');setShowAns(t.cat);
+    setTimeout(()=>{setFb(null);setShowAns(null);if(idx>=total-1)onDone(correct+(ok?1:0),total);else setIdx(p=>p+1)},ok?700:1400);
+  }
+  if(!t)return null;
+  return(
+    <div style={{padding:'12px 0'}}>
+      <div style={{display:'flex',justifyContent:'space-between',marginBottom:12}}>
+        <span style={{fontSize:'0.82rem',color:'var(--text-muted)'}}>{idx+1}/{total}</span>
+        <span style={{fontSize:'0.82rem',color:'var(--green)'}}>{correct} correct</span>
+      </div>
+      <div className="pop" key={idx} style={{background:'var(--bg-elevated)',border:`1px solid ${fb==='correct'?'var(--green)':fb==='wrong'?'var(--rose)':'var(--border)'}`,borderRadius:'var(--radius)',padding:'24px 18px',textAlign:'center',marginBottom:6,minHeight:90,display:'flex',alignItems:'center',justifyContent:'center',transition:'all 0.2s',...(fb==='wrong'?{animation:'shake 0.4s ease'}:{})}}>
+        <div><span style={{fontSize:'0.95rem',fontWeight:500,lineHeight:1.5,fontStyle:'italic'}}>"&thinsp;{t.text}&thinsp;"</span>
+          {showAns&&fb==='wrong'&&<div style={{marginTop:10,fontSize:'0.82rem',color:colors[showAns]}}><strong>{labels[showAns]}</strong> — {descs[showAns]}</div>}
+          {showAns&&fb==='correct'&&<div style={{marginTop:10,fontSize:'0.82rem',color:'var(--green)'}}>✓ Correct — that's a {labels[showAns].toLowerCase()}</div>}
+        </div>
+      </div>
+      <p style={{color:'var(--text-muted)',fontSize:'0.75rem',textAlign:'center',marginBottom:12}}>What type of thought is this?</p>
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}>
+        {cats.map(c=>(
+          <button key={c} onClick={()=>!fb&&pick(c)} style={{padding:'12px 10px',borderRadius:'var(--radius-sm)',fontSize:'0.85rem',fontWeight:500,textAlign:'center',background:showAns===c?`${colors[c]}15`:'var(--bg-card)',color:showAns===c?colors[c]:'var(--text-primary)',border:`1px solid ${showAns===c?colors[c]:'var(--border-subtle)'}`,opacity:fb&&showAns!==c?0.35:1,transition:'all 0.15s'}}>
+            {labels[c]}<div style={{fontSize:'0.68rem',color:'var(--text-muted)',marginTop:2,fontWeight:400}}>{descs[c]}</div>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// EXERCISE 4: LOCK ON
+// ═══════════════════════════════════════════════════════════════
+function LockOn(){
+  const{data,addXP,bumpDiff}=useApp();
+  return <ExShell id="lock">{({onDone})=><LockGame diff={data.diff.lock} onDone={(hits,missed,falseH)=>{
+    const acc=hits/Math.max(hits+missed+falseH,1);const xp=Math.round(10+acc*20);addXP(xp,'lock');
+    if(acc>0.8)bumpDiff('lock',1);if(acc<0.45)bumpDiff('lock',-1);
+    onDone({headline:acc>0.75?'Locked on.':'Building focus.',
+      message:acc>0.75?'Your attention filter just got a workout. The ability to select what matters and ignore distractions is exactly what this trains.':'Distraction is the default mode for an ADHD brain. Every session here strengthens the filter. Don\'t judge yourself — just keep training.',
+      encouragement:'You came back from distraction and chose to do something about it. That comeback is the real skill.',
+      progress:`You've done Lock On ${data.counts.lock+1} time${data.counts.lock>0?'s':''}. Research shows measurable attention improvement after 4 weeks of consistent training.`,
+      stats:[{value:hits,label:'Hits'},{value:Math.round(acc*100)+'%',label:'Accuracy'}]});
+  }}/>}</ExShell>;
+}
+function LockGame({diff,onDone}){
+  const[items,setItems]=useState([]);const[hits,setHits]=useState(0);const[missed,setMissed]=useState(0);const[falseH,setFalseH]=useState(0);
+  const[timeLeft,setTimeLeft]=useState(40);const[started,setStarted]=useState(false);
+  const intRef=useRef(null);const spRef=useRef(null);const nd=2+diff;
+  useEffect(()=>{
+    setStarted(true);
+    intRef.current=setInterval(()=>setTimeLeft(p=>{if(p<=1){clearInterval(intRef.current);clearInterval(spRef.current);return 0}return p-1}),1000);
+    function spawn(){const ni=[];ni.push({id:Date.now(),x:15+Math.random()*65,y:10+Math.random()*70,isTarget:true,alive:true,born:Date.now()});
+      for(let i=0;i<nd;i++)ni.push({id:Date.now()+i+1,x:10+Math.random()*75,y:10+Math.random()*70,isTarget:false,alive:true,born:Date.now()});setItems(ni);}
+    spawn();spRef.current=setInterval(spawn,Math.max(1200,2000-diff*200));
+    return()=>{clearInterval(intRef.current);clearInterval(spRef.current)};
+  },[]);
+  useEffect(()=>{if(timeLeft===0&&started)setTimeout(()=>onDone(hits,missed,falseH),500)},[timeLeft]);
+  function tap(it){if(!it.alive)return;if(it.isTarget){sfxCorrect();setHits(p=>p+1)}else{sfxWrong();setFalseH(p=>p+1)}setItems(p=>p.map(i=>i.id===it.id?{...i,alive:false,hit:it.isTarget,bad:!it.isTarget}:i));}
+  return(
+    <div style={{padding:'12px 0'}}>
+      <div style={{display:'flex',justifyContent:'space-between',marginBottom:10}}>
+        <span style={{fontSize:'0.85rem',color:'var(--text-secondary)'}}>Hits: <strong>{hits}</strong></span>
+        <span style={{fontSize:'1.1rem',fontWeight:700,fontVariantNumeric:'tabular-nums',color:timeLeft<=10?'var(--rose)':'var(--text-primary)'}}>{timeLeft}s</span>
+      </div>
+      <div className="game-area">
+        {items.map(it=><button key={it.id} onClick={()=>it.alive&&tap(it)} style={{position:'absolute',left:`${it.x}%`,top:`${it.y}%`,width:it.isTarget?48:38,height:it.isTarget?48:38,borderRadius:it.isTarget?12:8,background:!it.alive?(it.hit?'var(--green)':it.bad?'var(--rose)':'transparent'):it.isTarget?'var(--violet)':'var(--border)',opacity:it.alive?1:0,transform:it.alive?'scale(1)':'scale(0.5)',transition:'all 0.15s',border:'none',cursor:'pointer',boxShadow:it.isTarget&&it.alive?'0 0 18px rgba(139,126,200,0.5)':'none',animation:it.isTarget&&it.alive?'glow 1.5s ease-in-out infinite':'none'}}/>)}
+        {timeLeft===0&&<div style={{position:'absolute',inset:0,display:'flex',alignItems:'center',justifyContent:'center',background:'rgba(11,17,32,0.8)',fontSize:'1.1rem',fontWeight:600}}>Time's up</div>}
+      </div>
+      <div style={{display:'flex',justifyContent:'center',gap:16,marginTop:10,fontSize:'0.78rem',color:'var(--text-muted)'}}><span>🟣 Tap glowing target</span><span>⬛ Ignore the rest</span></div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// EXERCISE 5: SHRINK IT
+// ═══════════════════════════════════════════════════════════════
+function ShrinkIt(){
+  const{data,addXP}=useApp();
+  return <ExShell id="shrink">{({onDone})=><ShrinkGame count={data.counts.shrink} onDone={(winner)=>{
+    addXP(15,'shrink');
+    onDone({headline:'There it is.',message:`Your starting point: "${winner}". You just made 5+ decisions in under a minute — your brain CAN prioritise when the question is simple enough. Everything else can wait.`,
+      encouragement:'Decision paralysis isn\'t laziness. It\'s your brain overloaded with options. You just proved you can cut through it.',
+      progress:`You've used Shrink It ${data.counts.shrink+1} time${data.counts.shrink>0?'s':''}. Try this with your actual homework list — type in everything due and let the bracket choose your starting point.`});
+  }}/>}</ExShell>;
+}
+function ShrinkGame({count,onDone}){
+  const[phase,setPhase]=useState('input');const[inputText,setInputText]=useState('');
+  const[matchup,setMatchup]=useState(null);const[round,setRound]=useState(0);
+  const qRef=useRef([]);const wRef=useRef([]);
+  function startBracket(){const list=inputText.split('\n').map(s=>s.trim()).filter(s=>s.length>0);if(list.length<2)return;qRef.current=[...list];wRef.current=[];setPhase('bracket');setRound(0);nextMatch();}
+  function nextMatch(){const q=qRef.current;if(q.length>=2){setMatchup([q.shift(),q.shift()]);setRound(p=>p+1)}else if(q.length===1){wRef.current.push(q.shift());advance()}else advance();}
+  function advance(){const w=wRef.current;if(w.length===1)onDone(w[0]);else if(w.length>1){qRef.current=[...w];wRef.current=[];nextMatch();}}
+  function pick(w){sfxTap();wRef.current.push(w);nextMatch();}
+
+  if(phase==='input')return(
+    <div style={{padding:'12px 0'}}>
+      <p style={{color:'var(--text-secondary)',fontSize:'0.88rem',marginBottom:14,lineHeight:1.6}}>List everything that's competing for your attention right now. One per line. Include everything — homework, messages, chores, worries.</p>
+      <textarea value={inputText} onChange={e=>setInputText(e.target.value)} placeholder={"English essay\nMaths homework\nReply to that message\nStudy for bio test\nClean my room"} rows={7}
+        style={{width:'100%',padding:14,background:'var(--bg-surface)',border:'1px solid var(--border)',borderRadius:'var(--radius-sm)',color:'var(--text-primary)',fontSize:'0.95rem',lineHeight:1.6,outline:'none',resize:'vertical'}}
+        onFocus={e=>e.target.style.borderColor='var(--amber)'}onBlur={e=>e.target.style.borderColor='var(--border)'}/>
+      <div style={{marginTop:12,display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+        <span style={{fontSize:'0.78rem',color:'var(--text-muted)'}}>{inputText.split('\n').filter(s=>s.trim()).length} items</span>
+        <Btn onClick={startBracket} style={{background:'var(--amber)',color:'#0b1120'}}>Start elimination</Btn>
+      </div>
+    </div>
+  );
+  if(!matchup)return null;
+  return(
+    <div style={{padding:'12px 0',textAlign:'center'}}>
+      <p style={{color:'var(--text-muted)',fontSize:'0.85rem',marginBottom:16}}>Which one should you do first? Don't overthink — trust your gut.</p>
+      <div className="pop" key={round} style={{display:'flex',flexDirection:'column',gap:12}}>
+        {matchup.map((item,i)=><button key={i} onClick={()=>pick(item)} style={{padding:'20px 16px',borderRadius:'var(--radius)',fontSize:'1rem',fontWeight:500,background:'var(--bg-card)',color:'var(--text-primary)',border:'1px solid var(--border-subtle)',textAlign:'center',transition:'all 0.15s'}}>{item}</button>)}
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// EXERCISE 6: SNAP WIN
+// ═══════════════════════════════════════════════════════════════
+function SnapWin(){
+  const{data,addXP,bumpDiff}=useApp();
+  return <ExShell id="snap">{({onDone})=><SnapGame diff={data.diff.snap} onDone={(score)=>{
+    const xp=Math.round(8+score*3);addXP(xp,'snap');if(score>8)bumpDiff('snap',1);
+    onDone({headline:score>6?'Quick wins stacked.':'Building momentum.',
+      message:`${score} correct in 30 seconds. Each one gave your brain a tiny dopamine hit — and those stack. Your reward circuit is now primed for real work.`,
+      encouragement:'Your brain isn\'t broken — it just needs the right kind of spark to get moving. You just created that spark.',
+      progress:`You've done Snap Win ${data.counts.snap+1} time${data.counts.snap>0?'s':''}. Try opening your homework within 15 seconds of finishing this exercise — the momentum carries.`,
+      stats:[{value:score,label:'Wins'}]});
+  }}/>}</ExShell>;
+}
+function SnapGame({diff,onDone}){
+  const[score,setScore]=useState(0);const[timeLeft,setTimeLeft]=useState(30);const[grid,setGrid]=useState([]);const[fb,setFb]=useState(null);
+  const intRef=useRef(null);
+  function gen(){
+    const sz=6+Math.min(diff,3)*2;const bs=SNAP_SYMBOLS[Math.floor(Math.random()*SNAP_SYMBOLS.length)];
+    let os;do{os=SNAP_SYMBOLS[Math.floor(Math.random()*SNAP_SYMBOLS.length)]}while(os===bs);
+    const bc=SNAP_COLOURS[Math.floor(Math.random()*SNAP_COLOURS.length)];let oc;do{oc=SNAP_COLOURS[Math.floor(Math.random()*SNAP_COLOURS.length)]}while(oc===bc);
+    const mode=Math.random()>0.5?'symbol':'color';const oi=Math.floor(Math.random()*sz);
+    const cells=[];for(let i=0;i<sz;i++){if(i===oi)cells.push({sym:mode==='symbol'?os:bs,col:mode==='color'?oc:bc,odd:true});else cells.push({sym:bs,col:bc,odd:false})}
+    setGrid(cells);
+  }
+  useEffect(()=>{gen();intRef.current=setInterval(()=>setTimeLeft(p=>{if(p<=1){clearInterval(intRef.current);return 0}return p-1}),1000);return()=>clearInterval(intRef.current)},[]);
+  useEffect(()=>{if(timeLeft===0)setTimeout(()=>onDone(score),400)},[timeLeft]);
+  function tap(i){if(grid[i].odd){sfxCorrect();setScore(p=>p+1);setFb('ok');setTimeout(()=>{setFb(null);gen()},200)}else{sfxWrong();setFb('no');setTimeout(()=>setFb(null),250)}}
+  return(
+    <div style={{padding:'12px 0'}}>
+      <div style={{display:'flex',justifyContent:'space-between',marginBottom:10}}>
+        <span style={{fontSize:'0.85rem',color:'var(--text-secondary)'}}>Wins: <strong style={{color:'var(--orange)'}}>{score}</strong></span>
+        <span style={{fontSize:'1.1rem',fontWeight:700,fontVariantNumeric:'tabular-nums',color:timeLeft<=10?'var(--rose)':'var(--text-primary)'}}>{timeLeft}s</span>
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:8,padding:12,background:'var(--bg-surface)',borderRadius:'var(--radius)',border:`1px solid ${fb==='ok'?'var(--green)':fb==='no'?'var(--rose)':'var(--border-subtle)'}`,transition:'border-color 0.15s',minHeight:200,alignContent:'center'}}>
+        {grid.map((c,i)=><button key={i} onClick={()=>tap(i)} style={{width:'100%',aspectRatio:'1',borderRadius:'var(--radius-sm)',fontSize:'1.5rem',background:'var(--bg-card)',border:'1px solid var(--border-subtle)',color:c.col,display:'flex',alignItems:'center',justifyContent:'center'}}>{c.sym}</button>)}
+      </div>
+      <p style={{textAlign:'center',fontSize:'0.78rem',color:'var(--text-muted)',marginTop:8}}>Tap the odd one out</p>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// EXERCISE 7: REFRAME — with full comparison view at end
+// ═══════════════════════════════════════════════════════════════
+function ReframeEx(){
+  const{data,addXP}=useApp();
+  return <ExShell id="reframe">{({onDone})=><ReframeGame count={data.counts.reframe} onDone={(thought)=>{
+    addXP(20,'reframe');
+    onDone({headline:'Thought challenged.',
+      message:'You just walked through the same process a psychologist would use in a CBT session. The harsh thought felt real — but when you examined the evidence, a more balanced version appeared.',
+      encouragement:'This gets easier with practice. After a few weeks, you\'ll start catching these thought patterns in real life — before they spiral.',
+      progress:`You've done Reframe ${data.counts.reframe+1} time${data.counts.reframe>0?'s':''}. CBT research shows cognitive restructuring reduces ADHD-related anxiety and self-criticism over 4–8 weeks of practice.`});
+  }}/>}</ExShell>;
+}
+function ReframeGame({count,onDone}){
+  const thought=useMemo(()=>REFRAMES[count%REFRAMES.length],[count]);
+  const[step,setStep]=useState(0); // 0-3 steps, 4 = summary
+  const steps=[
+    {label:'The harsh thought',sub:'This is the thought pattern your brain generates under pressure. Sound familiar? Let\'s examine it — not dismiss it, not agree with it, but check the evidence.',content:thought.harsh,color:'var(--rose)',isQuote:true},
+    {label:'Evidence for',sub:'Is there any truth here? Be honest — usually there\'s a grain of truth, and acknowledging that is important. This isn\'t about pretending everything is fine.',content:thought.eFor,color:'var(--amber)'},
+    {label:'Evidence against',sub:'Now the other side. What does this thought leave out? What would a fair outside observer point out?',content:thought.eAgainst,color:'var(--teal)'},
+    {label:'Balanced thought',sub:'Not fake positivity. Not dismissing the struggle. Just a more accurate version of reality — one that accounts for ALL the evidence, not just the worst bits.',content:thought.balanced,color:'var(--green)'},
+  ];
+
+  if(step===4){
+    // Summary comparison view
+    return(
+      <div style={{padding:'12px 0'}} className="slide-up">
+        <h3 style={{fontSize:'1rem',fontWeight:600,marginBottom:14}}>The full picture</h3>
+        <p style={{color:'var(--text-muted)',fontSize:'0.85rem',lineHeight:1.6,marginBottom:16}}>Here's everything side by side. Notice how the balanced thought is different from both the harsh thought and simple reassurance. It acknowledges reality while being fair to yourself. That's what you're aiming for.</p>
+
+        <Card style={{marginBottom:10,borderColor:'rgba(201,112,128,0.25)',background:'rgba(201,112,128,0.05)'}}>
+          <div style={{fontSize:'0.72rem',fontWeight:600,color:'var(--rose)',textTransform:'uppercase',letterSpacing:'0.5px',marginBottom:4}}>Harsh thought</div>
+          <p style={{fontSize:'0.88rem',fontStyle:'italic',lineHeight:1.5}}>"{thought.harsh}"</p>
+        </Card>
+        <Card style={{marginBottom:10,borderColor:'rgba(212,160,84,0.25)',background:'rgba(212,160,84,0.05)'}}>
+          <div style={{fontSize:'0.72rem',fontWeight:600,color:'var(--amber)',textTransform:'uppercase',letterSpacing:'0.5px',marginBottom:4}}>Evidence for</div>
+          <p style={{fontSize:'0.88rem',lineHeight:1.5,color:'var(--text-secondary)'}}>{thought.eFor}</p>
+        </Card>
+        <Card style={{marginBottom:10,borderColor:'rgba(77,184,164,0.25)',background:'rgba(77,184,164,0.05)'}}>
+          <div style={{fontSize:'0.72rem',fontWeight:600,color:'var(--teal)',textTransform:'uppercase',letterSpacing:'0.5px',marginBottom:4}}>Evidence against</div>
+          <p style={{fontSize:'0.88rem',lineHeight:1.5,color:'var(--text-secondary)'}}>{thought.eAgainst}</p>
+        </Card>
+        <Card style={{marginBottom:16,borderColor:'rgba(94,189,138,0.3)',background:'rgba(94,189,138,0.06)'}}>
+          <div style={{fontSize:'0.72rem',fontWeight:600,color:'var(--green)',textTransform:'uppercase',letterSpacing:'0.5px',marginBottom:4}}>Balanced thought ← this is what you're practising</div>
+          <p style={{fontSize:'0.95rem',lineHeight:1.6,fontWeight:500}}>{thought.balanced}</p>
+        </Card>
+        <Btn size="lg" onClick={()=>onDone(thought)} style={{width:'100%'}}>Done</Btn>
+      </div>
+    );
+  }
+
+  const s=steps[step];
+  return(
+    <div style={{padding:'12px 0'}}>
+      <p style={{color:'var(--text-muted)',fontSize:'0.82rem',lineHeight:1.5,marginBottom:16}}>This exercise walks you through <strong style={{color:'var(--text-secondary)'}}>cognitive restructuring</strong> — a core CBT technique. You'll examine a harsh thought by looking at the evidence for it, against it, and arriving at a balanced alternative. The goal isn't positivity — it's accuracy.</p>
+      <div style={{display:'flex',gap:3,marginBottom:16}}>{steps.map((_,i)=><div key={i} style={{flex:1,height:3,borderRadius:2,background:i<=step?s.color:'var(--border)',transition:'background 0.3s'}}/>)}</div>
+      <div className="slide-up" key={step}>
+        <div style={{fontSize:'0.75rem',fontWeight:600,color:s.color,textTransform:'uppercase',letterSpacing:'0.5px',marginBottom:6}}>{s.label}</div>
+        <p style={{color:'var(--text-muted)',fontSize:'0.82rem',lineHeight:1.6,marginBottom:12}}>{s.sub}</p>
+        <Card style={{padding:'22px 18px',marginBottom:16,borderColor:`${s.color}30`,background:`${s.color}08`}}>
+          <p style={{fontSize:'0.95rem',lineHeight:1.6,fontWeight:step===0?500:400,fontStyle:s.isQuote?'italic':'normal'}}>{s.isQuote?`"${s.content}"`:s.content}</p>
+        </Card>
+      </div>
+      <div style={{display:'flex',gap:10}}>
+        {step>0&&<Btn variant="ghost" onClick={()=>setStep(step-1)}>Back</Btn>}
+        <Btn onClick={()=>{sfxTransition();setStep(step+1)}} style={{flex:1,background:s.color,color:step<2?'#fff':'#0b1120'}}>{step>=3?'See full comparison':'Next'}</Btn>
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// EXERCISE 8: BODY RESET
+// ═══════════════════════════════════════════════════════════════
+function BodyReset(){
+  const{data,addXP}=useApp();
+  return <ExShell id="body">{({onDone})=><BodyGame count={data.counts.body} onDone={()=>{
+    addXP(15,'body');
+    onDone({headline:'Reset complete.',
+      message:'Your nervous system just shifted from fight-or-flight to rest-and-digest. The bilateral stimulation calmed your amygdala, and the physical grounding anchored your body.',
+      encouragement:'When anxiety is physical, the solution has to be physical too. You just gave your body exactly what it needed.',
+      progress:`You've done Body Reset ${data.counts.body+1} time${data.counts.body>0?'s':''}. This technique can be used as often as needed — before study, during breaks, or any time your body feels tense.`});
+  }}/>}</ExShell>;
+}
+function BodyGame({count,onDone}){
+  const[phase,setPhase]=useState('butterfly');const[side,setSide]=useState('left');const[ct,setCt]=useState(0);const[breathP,setBreathP]=useState('');
+  const total=24;const intRef=useRef(null);const breathRef=useRef(null);
+  useEffect(()=>{
+    intRef.current=setInterval(()=>{
+      sfxTap();
+      setSide(p=>p==='left'?'right':'left');
+      setCt(p=>{const n=p+1;if(n>=total){clearInterval(intRef.current);setTimeout(()=>setPhase('ground'),500)}return n});
+    },1200);
+    // Breath cues
+    function cycle(){
+      sfxBreath();setBreathP('Breathe in');
+      breathRef.current=setTimeout(()=>{setBreathP('Hold');
+        breathRef.current=setTimeout(()=>{sfxBreath();setBreathP('Breathe out');
+          breathRef.current=setTimeout(()=>{setBreathP('');breathRef.current=setTimeout(cycle,600)},4000);
+        },3000);
+      },4000);
+    }
+    cycle();
+    return()=>{clearInterval(intRef.current);clearTimeout(breathRef.current)};
+  },[]);
+
+  if(phase==='ground')return(
+    <div className="slide-up" style={{textAlign:'center',padding:'32px 0'}}>
+      <div style={{fontSize:'2.5rem',marginBottom:14}}>🤲</div>
+      <h3 style={{fontSize:'1.1rem',fontWeight:600,marginBottom:10}}>Physical grounding</h3>
+      <p style={{color:'var(--text-secondary)',fontSize:'0.9rem',lineHeight:1.7,maxWidth:340,margin:'0 auto 8px'}}>Press your palms flat against a wall or desk and push hard for 10 seconds. Or press your palms firmly together in front of your chest.</p>
+      <p style={{color:'var(--text-muted)',fontSize:'0.82rem',marginBottom:24}}>This proprioceptive input tells your brain "I am here, I am solid, I am safe."</p>
+      <Btn onClick={onDone}>I've done it</Btn>
+    </div>
+  );
+
+  return(
+    <div style={{textAlign:'center',padding:'20px 0'}}>
+      <p style={{color:'var(--text-muted)',fontSize:'0.82rem',marginBottom:16}}>Cross arms over your chest. Tap alternate shoulders following the rhythm below.</p>
+      <div style={{display:'flex',justifyContent:'center',gap:36,marginBottom:20}}>
+        {['L','R'].map(s=>{const active=(s==='L'&&side==='left')||(s==='R'&&side==='right');return(
+          <div key={s} style={{width:76,height:76,borderRadius:'50%',background:active?'var(--teal)':'var(--bg-surface)',border:`2px solid ${active?'var(--teal)':'var(--border)'}`,display:'flex',alignItems:'center',justifyContent:'center',transition:'all 0.2s',fontSize:'0.9rem',fontWeight:600,color:active?'#0b1120':'var(--text-muted)',boxShadow:active?'0 0 20px rgba(77,184,164,0.4)':'none'}}>{s}</div>
+        )})}
+      </div>
+      {breathP&&<div style={{fontSize:'1rem',fontWeight:500,color:'var(--text-secondary)',marginBottom:14,animation:'breathePulse 4s ease-in-out infinite'}}>{breathP}</div>}
+      <div style={{width:120,height:4,borderRadius:2,background:'var(--border)',margin:'0 auto',overflow:'hidden'}}><div style={{width:`${(ct/total)*100}%`,height:'100%',background:'var(--teal)',borderRadius:2,transition:'width 0.3s'}}/></div>
+      <p style={{fontSize:'0.72rem',color:'var(--text-muted)',marginTop:6}}>{ct}/{total} taps</p>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// EXERCISE 9: TIME CHECK — FIXED: randomised slider start
+// ═══════════════════════════════════════════════════════════════
+function TimeCheck(){
+  const{data,addXP,bumpDiff}=useApp();
+  return <ExShell id="time">{({onDone})=><TimeGame diff={data.diff.time} count={data.counts.time} onDone={(rounds,avgErr)=>{
+    const xp=Math.round(12+Math.max(0,20-avgErr*4));addXP(xp,'time');
+    if(avgErr<1.5)bumpDiff('time',1);if(avgErr>4)bumpDiff('time',-1);
+    onDone({headline:avgErr<2?'Good calibration.':'Keep practising.',
+      message:avgErr<2?`Average error of ${avgErr.toFixed(1)} seconds — your internal clock is getting sharper. This directly helps with estimating homework time, knowing when to leave, and not losing track of hours.`:`Average error of ${avgErr.toFixed(1)} seconds. Time blindness is one of the hardest ADHD symptoms to manage, but it's also one of the most trainable. Your estimates will improve with regular practice.`,
+      encouragement:'Most people never train their time perception. You\'re actively building a skill that will help with every part of school and life.',
+      progress:`You've done Time Check ${data.counts.time+1} time${data.counts.time>0?'s':''}. Research shows measurable improvement in time estimation after 4–6 weeks of regular practice.`,
+      stats:[{value:rounds,label:'Rounds'},{value:avgErr.toFixed(1)+'s',label:'Avg error'}]});
+  }}/>}</ExShell>;
+}
+function TimeGame({diff,count,onDone}){
+  const[phase,setPhase]=useState('show');const[roundNum,setRoundNum]=useState(0);const[duration,setDuration]=useState(0);
+  const[guess,setGuess]=useState(5);const[errors,setErrors]=useState([]);
+  const totalRounds=4+diff;const timerRef=useRef(null);
+
+  function startRound(){
+    const dur=TIME_DURATIONS[Math.floor(Math.random()*TIME_DURATIONS.length)];
+    setDuration(dur);setPhase('show');
+    // FIXED: randomise slider start — deliberately offset from correct answer
+    const actualSec=dur/1000;
+    const offset=(Math.random()>0.5?1:-1)*(2+Math.floor(Math.random()*5));
+    setGuess(Math.max(1,Math.min(20,Math.round(actualSec+offset))));
+    timerRef.current=setTimeout(()=>setPhase('guess'),dur);
+  }
+  useEffect(()=>{startRound();return()=>clearTimeout(timerRef.current)},[]);
+
+  function submit(){
+    sfxTap();const actual=duration/1000;const err=Math.abs(guess-actual);const ne=[...errors,err];setErrors(ne);setPhase('feedback');
+    setTimeout(()=>{if(roundNum+1>=totalRounds){onDone(totalRounds,ne.reduce((a,b)=>a+b,0)/ne.length)}else{setRoundNum(p=>p+1);startRound()}},2200);
+  }
+  const actualSec=(duration/1000).toFixed(1);
+  return(
+    <div style={{padding:'12px 0',textAlign:'center'}}>
+      <div style={{display:'flex',justifyContent:'space-between',marginBottom:14}}>
+        <span style={{fontSize:'0.82rem',color:'var(--text-muted)'}}>Round {roundNum+1}/{totalRounds}</span>
+        {errors.length>0&&<span style={{fontSize:'0.82rem',color:'var(--text-muted)'}}>Avg error: {(errors.reduce((a,b)=>a+b,0)/errors.length).toFixed(1)}s</span>}
+      </div>
+      {phase==='show'&&(
+        <div className="pop" style={{padding:'50px 0'}}>
+          <div style={{width:90,height:90,borderRadius:20,background:'var(--green)',margin:'0 auto',animation:'breathePulse 2s ease-in-out infinite',display:'flex',alignItems:'center',justifyContent:'center'}}><span style={{fontSize:'1.8rem'}}>👁️</span></div>
+          <p style={{color:'var(--text-muted)',fontSize:'0.82rem',marginTop:14}}>Watch this. Feel the time passing. Don't count.</p>
+        </div>
+      )}
+      {phase==='guess'&&(
+        <div className="slide-up">
+          <p style={{fontSize:'1rem',fontWeight:600,marginBottom:16}}>How many seconds was that?</p>
+          <div style={{fontSize:'2.5rem',fontWeight:800,color:'var(--green)',marginBottom:14,fontVariantNumeric:'tabular-nums'}}>{guess}s</div>
+          <input type="range" min={1} max={20} step={1} value={guess} onChange={e=>setGuess(parseInt(e.target.value))} style={{width:'80%',maxWidth:280,accentColor:'var(--green)',marginBottom:16}}/>
+          <div style={{display:'flex',justifyContent:'space-between',width:'80%',maxWidth:280,margin:'0 auto 18px',fontSize:'0.72rem',color:'var(--text-muted)'}}><span>1s</span><span>10s</span><span>20s</span></div>
+          <Btn onClick={submit} style={{background:'var(--green)',color:'#0b1120'}}>Lock in</Btn>
+        </div>
+      )}
+      {phase==='feedback'&&(
+        <div className="pop">
+          <div style={{fontSize:'1.3rem',fontWeight:700,marginBottom:8}}>{Math.abs(guess-duration/1000)<1?'🎯 Spot on!':Math.abs(guess-duration/1000)<2.5?'👍 Close':'🤔 Off by a bit'}</div>
+          {Math.abs(guess-duration/1000)<1&&sfxCorrect}
+          <div style={{display:'flex',justifyContent:'center',gap:24,marginBottom:8}}>
+            <div><div style={{fontSize:'1.3rem',fontWeight:700}}>{guess}s</div><div style={{fontSize:'0.72rem',color:'var(--text-muted)'}}>Your guess</div></div>
+            <div><div style={{fontSize:'1.3rem',fontWeight:700,color:'var(--green)'}}>{actualSec}s</div><div style={{fontSize:'0.72rem',color:'var(--text-muted)'}}>Actual</div></div>
+          </div>
+          <div style={{fontSize:'0.85rem',color:Math.abs(guess-duration/1000)<2?'var(--green)':'var(--amber)'}}>{Math.abs(guess-duration/1000).toFixed(1)}s off</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// SUPPORT
+// ═══════════════════════════════════════════════════════════════
+function Support(){
+  const{nav}=useApp();
+  return(
+    <div className="app-container fade-in" style={{paddingBottom:80}}>
+      <TopBar title="Support" onBack={()=>nav('home')}/>
+      <div style={{padding:'16px 0'}}>
+        <p style={{color:'var(--text-secondary)',fontSize:'0.9rem',lineHeight:1.7,marginBottom:18}}>If you're going through a tough time, these services are free, confidential, and available 24/7.</p>
+        {[{n:'Kids Helpline',num:'1800 55 1800',d:'For ages 5–25. Call, chat, or email.'},{n:'Lifeline',num:'13 11 14',d:'Crisis support for anyone.'},{n:'Beyond Blue',num:'1300 22 4636',d:'Anxiety and depression support.'},{n:'headspace',num:'1800 650 890',d:'Mental health for 12–25 year olds.'},{n:'Emergency',num:'000',d:'If you or someone else is in immediate danger.'}].map(s=>(
+          <Card key={s.n} style={{padding:'14px 16px',marginBottom:8}}><div style={{fontWeight:600,marginBottom:2}}>{s.n}</div><div style={{color:'var(--teal)',fontSize:'1.1rem',fontWeight:600,marginBottom:3}}>{s.num}</div><div style={{color:'var(--text-muted)',fontSize:'0.82rem'}}>{s.d}</div></Card>
+        ))}
+        <p style={{color:'var(--text-muted)',fontSize:'0.78rem',marginTop:16,lineHeight:1.5}}>Unstuck is not a medical tool, crisis service, or replacement for professional support.</p>
+      </div>
+      <BottomNav/>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// ROUTER
+// ═══════════════════════════════════════════════════════════════
+function App(){
+  const{page}=useApp();
+  const pages={onboard:<Onboard/>,guide:<Guide/>,home:<Home/>,profile:<Profile/>,support:<Support/>,
+    tap:<InertiaTap/>,sort:<SortIt/>,tag:<ThoughtTag/>,lock:<LockOn/>,shrink:<ShrinkIt/>,snap:<SnapWin/>,reframe:<ReframeEx/>,body:<BodyReset/>,time:<TimeCheck/>};
+  return <div style={{minHeight:'100vh',minHeight:'100dvh',background:'var(--bg-deep)'}}>{pages[page]||<Home/>}</div>;
+}
+function Root(){return <Provider><App/></Provider>}
+ReactDOM.createRoot(document.getElementById('root')).render(<Root/>);
+</script>
+</body>
+</html>
